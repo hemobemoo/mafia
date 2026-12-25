@@ -62,10 +62,20 @@ ul,ol{padding:0;list-style:none}
 .names{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .names li{display:flex;align-items:center;justify-content:space-between;background:var(--panel);border-radius:8px;padding-inline-start:12px;min-height:46px;min-width:0}
 .names button{background:none;border:0;color:var(--ink);font-size:1.4rem;width:44px;height:44px;cursor:pointer;flex:none;line-height:1}
-.count{display:grid;grid-template-columns:repeat(4,1fr);text-align:center;gap:6px}
-.count svg{width:34px;height:34px;display:block;margin:0 auto 2px}
-.count b{display:block;font-size:1.4rem;line-height:1.3}
-.count span{font-size:.95rem}
+ul.roles{padding:4px 14px}
+.roles li{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
+.roles li:last-child{border:0}
+.roles .ic{line-height:0;flex:none}
+.roles .ic svg{width:30px;height:30px}
+.roles .none .ic,.roles .none .edit{opacity:.55}
+.roles .edit{flex:1;min-width:0;background:none;border:0;color:var(--ink);font:inherit;text-align:start;padding:4px 0;min-height:48px;cursor:pointer;line-height:1.4}
+.roles .edit strong{display:block;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:5px}
+.roles .edit span{font-size:.88rem}
+.roles .step{flex:none;gap:2px}
+.roles .step.rest{gap:8px}
+.field{display:flex;flex-direction:column;gap:4px}
+.field input,.field select{width:100%;flex:none;min-height:50px;background:var(--bg)}
+.field select:disabled{opacity:.6}
 .step{display:flex;align-items:center;gap:6px}
 .step button{width:46px;height:46px;border-radius:8px;border:2px solid var(--line);background:none;color:var(--ink);font-size:1.5rem;line-height:1;cursor:pointer}
 .step button:disabled{opacity:.35;cursor:default}
@@ -105,12 +115,46 @@ main>:not(.foot){animation:in .3s both}
 'use strict';
 /* ========== قواعد اللعبة (دوال خالصة) ========== */
 const MIN = 5, MAX = 20;
-const ROLE = {
-  mafia: {n:'مافيا', d:'اختر ضحية كل ليلة بالاتفاق مع بقية المافيا إن وُجدوا، وأخفِ حقيقتك في النهار.'},
-  doctor: {n:'طبيب', d:'احمِ شخصًا واحدًا كل ليلة. إن اختارته المافيا، نجا. يمكنك حماية نفسك.'},
-  detective: {n:'محقق', d:'تحقّق كل ليلة من شخص واحد لتعرف هل هو من المافيا.'},
-  citizen: {n:'مواطن', d:'لا قدرة لك في الليل. راقب وناقش وصوّت لكشف المافيا.'}
+// القدرات التي يمكن إسنادها إلى أي دور: you لبطاقة اللاعب، وrule لنافذة القواعد
+const POWER = {
+  kill: {side:'mafia', n:'بلا قدرة إضافية', you:'اختر ضحية كل ليلة بالاتفاق مع بقية المافيا إن وُجدوا، وأخفِ حقيقتك في النهار.',
+    rule:'من المافيا. يعرف أفرادها بعضهم بعضًا، ويقتلون معًا شخصًا واحدًا كل ليلة من خارجها.'},
+  hidden: {side:'mafia', n:'التخفي عن التحقيق', you:'اختر ضحية كل ليلة بالاتفاق مع بقية المافيا إن وُجدوا. ومن يتحقق منك يظهر له أنك لست من المافيا.',
+    rule:'من المافيا ويشارك في اختيار الضحية، لكن التحقيق يُظهر أنه ليس منها.'},
+  none: {side:'town', n:'بلا قدرة', you:'لا قدرة لك في الليل. راقب وناقش وصوّت لكشف المافيا.',
+    rule:'لا قدرة ليلية له، وسلاحه النقاش والتصويت.'},
+  protect: {side:'town', n:'حماية شخص كل ليلة', you:'احمِ شخصًا واحدًا كل ليلة، فلا يُقتل فيها. يمكنك حماية نفسك.',
+    rule:'يحمي شخصًا واحدًا كل ليلة، ويمكنه حماية نفسه.'},
+  investigate: {side:'town', n:'التحقيق مع شخص كل ليلة', you:'تحقّق كل ليلة من شخص واحد لتعرف هل هو من المافيا.',
+    rule:'يتحقق كل ليلة من شخص واحد، ويعرف وحده هل هو من المافيا.'},
+  shoot: {side:'town', n:'رصاصة واحدة في اللعبة', you:'معك رصاصة واحدة طوال اللعبة. أطلقها في أي ليلة على من تشكّ فيه، أو احتفظ بها.',
+    rule:'معه رصاصة واحدة طوال اللعبة، يطلقها في أي ليلة يختارها. ولا يُسمح بأكثر من لاعب واحد بهذه القدرة.'}
 };
+const SIDE = {town:'المواطنون', mafia:'المافيا'};
+// الأدوار الأصلية. عدد «مافيا» تلقائي ما لم يُحدَّد، و«مواطن» يملأ الباقي دائمًا
+const BASE = () => [
+  {id:'mafia', n:'مافيا', note:'', power:'kill', count:null},
+  {id:'doctor', n:'طبيب', note:'', power:'protect', count:1},
+  {id:'detective', n:'محقق', note:'', power:'investigate', count:1},
+  {id:'citizen', n:'مواطن', note:'', power:'none', count:null}
+];
+const isMafia = r => POWER[r.power].side === 'mafia';
+// يحسب عدد كل دور لعدد n من اللاعبين، ويذكر سبب المنع إن كان التوزيع غير صالح
+function plan(roles, n){
+  const c = {}; let extra = 0, others = 0, shooters = 0;
+  for (const r of roles) if (r.id !== 'mafia' && r.id !== 'citizen'){
+    c[r.id] = r.count; if (isMafia(r)) extra += r.count; else others += r.count;
+    if (r.power === 'shoot') shooters += r.count;
+  }
+  // قد يموت اثنان في الليلة مع وجود الرصاصة، فيُحسب الحد الأقصى للمافيا على هذا الأساس
+  const max = maxMafia(n - (shooters ? 1 : 0)), lo = extra ? 0 : 1, want = roles.find(r => r.id === 'mafia').count;
+  c.mafia = Math.max(lo, Math.min(want ?? defMafia(n) - extra, max - extra));
+  c.citizen = n - c.mafia - extra - others;
+  const err = shooters > 1 ? 'لا يُسمح بأكثر من لاعب واحد يملك رصاصة.'
+    : c.mafia + extra > max ? `عدد المافيا أكبر من المسموح لهذا العدد من اللاعبين (الحد الأقصى ${max}).`
+    : c.citizen < 0 ? 'الأدوار أكثر من اللاعبين. أنقص الأدوار أو أضف لاعبين.' : '';
+  return {c, err};
+}
 // أكبر عدد للمافيا بحيث لا تُحسم اللعبة بعد أول ليلة
 const maxMafia = n => Math.max(1, Math.floor((n - 2) / 2));
 const defMafia = n => Math.max(1, Math.floor((n + 1) / 4));
@@ -120,13 +164,13 @@ function rnd(n){ // عدد عشوائي منتظم دون انحياز
   do crypto.getRandomValues(a); while (a[0] >= lim);
   return a[0] % n;
 }
-function dealRoles(n, m){
-  const r = [...Array(m).fill('mafia'), 'doctor', 'detective', ...Array(n - m - 2).fill('citizen')];
+function dealRoles(c){
+  const r = Object.entries(c).flatMap(([id, k]) => Array(k).fill(id)), n = r.length;
   for (let i = n - 1; i > 0; i--){ const j = rnd(i + 1); [r[i], r[j]] = [r[j], r[i]]; }
   return r;
 }
-function winner(ps){
-  const live = ps.filter(p => p.alive), m = live.filter(p => p.role === 'mafia').length;
+function winner(ps, mafia){
+  const live = ps.filter(p => p.alive), m = live.filter(mafia).length;
   return m === 0 ? 'town' : m >= live.length - m ? 'mafia' : null;
 }
 // يُستبعد صاحب أعلى الأصوات بشرط أن تزيد أصواته على الممتنعين
@@ -142,20 +186,30 @@ function count(votes, cands){
 const KG = 'mafia-ar-game', KS = 'mafia-ar-setup';
 const load = k => { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } };
 const store = (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v)); } catch {} };
-const S = {names:[], mafia:null, reveal:true, noRepeat:false, mins:3};
+const S = {names:[], roles:BASE(), reveal:true, noRepeat:false, mins:3};
 { const s = load(KS);
   if (s && Array.isArray(s.names)) {
     S.names = s.names.filter(x => typeof x === 'string').slice(0, MAX);
-    S.mafia = Number.isInteger(s.mafia) ? s.mafia : null;
+    if (validRoles(s.roles)) S.roles = s.roles;
+    else if (Number.isInteger(s.mafia)) S.roles[0].count = s.mafia; // إعدادات محفوظة من نسخة سابقة
     S.reveal = s.reveal !== false; S.noRepeat = s.noRepeat === true;
     S.mins = [0, 2, 3, 5, 8].includes(s.mins) ? s.mins : 3;
   } }
+function validRoles(a){
+  return Array.isArray(a) && a.every(r => r && typeof r.id === 'string' && typeof r.n === 'string' && typeof r.note === 'string' && Object.hasOwn(POWER, r.power)
+      && (Number.isInteger(r.count) && r.count >= 0 || r.count === null && ['mafia', 'citizen'].includes(r.id)))
+    && new Set(a.map(r => r.id)).size === a.length
+    && a.some(r => r.id === 'mafia' && isMafia(r)) && a.some(r => r.id === 'citizen' && r.power === 'none');
+}
 let G = null, view = 'home', sel = null, tick = null, shownAt = 0;
 
 const alive = () => G.players.map((p, i) => i).filter(i => G.players[i].alive);
 const order = () => G.phase === 'deal' ? G.players.map((p, i) => i) : alive();
 const me = () => order()[G.turn];
 const nm = i => G.players[i].name;
+const roleOf = i => G.roles.find(r => r.id === G.players[i].role);
+const bad = i => isMafia(roleOf(i));
+const won = () => winner(G.players, q => isMafia(G.roles.find(r => r.id === q.role)));
 const PRIVATE = ['deal', 'night'];
 
 function go(patch){ // كل انتقال يُحفظ كاملًا قبل عرضه
@@ -164,30 +218,35 @@ function go(patch){ // كل انتقال يُحفظ كاملًا قبل عرضه
   render();
 }
 function startGame(){
-  const n = S.names.length, m = mafiaCount(), r = dealRoles(n, m);
-  G = {v:1, players:S.names.map((name, i) => ({name, role:r[i], alive:true})),
-       reveal:S.reveal, noRepeat:S.noRepeat, mins:S.mins, day:1, lastSave:null};
+  const {c, err} = plan(S.roles, S.names.length);
+  if (err) { G = null; view = 'setup'; return render(); }
+  const r = dealRoles(c);
+  G = {v:2, roles:S.roles.filter(q => c[q.id] > 0).map(q => ({...q})), players:S.names.map((name, i) => ({name, role:r[i], alive:true})),
+       reveal:S.reveal, noRepeat:S.noRepeat, mins:S.mins, day:1, saves:{}, fired:false};
   view = 'game';
   go({phase:'deal', turn:0, open:false, acted:false});
-}
-function mafiaCount(){
-  const n = S.names.length;
-  return Math.min(Math.max(1, S.mafia ?? defMafia(n)), maxMafia(n));
 }
 function nextTurn(){
   if (G.turn + 1 < order().length) return go({turn:G.turn + 1, open:false, acted:false});
   go({phase:G.phase === 'deal' ? 'dusk' : 'nightEnd', turn:0, open:false, acted:false});
 }
-function act(target){
-  const i = me(), r = G.players[i].role, a = {...G.acts};
-  if (r === 'mafia') a.mafia = [...a.mafia, {by:i, to:target}];
-  else if (r !== 'citizen') a[r] = target;
-  go({acts:a, acted:true, picked:target});
+function act(target){ // target = null يعني الاحتفاظ بالرصاصة
+  const i = me(), w = nightPower(i), a = {...G.acts}, more = {};
+  if (w === 'kill') a.mafia = [...a.mafia, {by:i, to:target}];
+  else if (w === 'protect') a.protect = {...a.protect, [i]:target};
+  else if (w === 'shoot' && target !== null){ a.shot = target; more.fired = true; }
+  go({acts:a, acted:true, picked:target, did:w, ...more});
 }
-function dawn(){
-  const a = G.acts, target = a.mafia[a.mafia.length - 1].to, saved = a.doctor === target;
-  if (!saved) G.players[target].alive = false;
-  go({phase:'dawn', victim:saved ? null : target, lastSave:a.doctor, win:winner(G.players), acts:null, picked:null});
+// ما يفعله اللاعب هذه الليلة: كل أفراد المافيا يختارون الضحية، ومن أطلق رصاصته لا قدرة له
+function nightPower(i){
+  const w = roleOf(i).power;
+  return bad(i) ? 'kill' : w === 'shoot' && G.fired ? 'none' : w;
+}
+function dawn(){ // تقع كل الأفعال في اللحظة نفسها، والحماية تمنع أي قتل
+  const a = G.acts, safe = Object.values(a.protect), hits = [a.mafia[a.mafia.length - 1].to, a.shot];
+  const victims = alive().filter(i => hits.includes(i) && !safe.includes(i));
+  victims.forEach(i => { G.players[i].alive = false; });
+  go({phase:'dawn', victims, saves:a.protect, win:won(), acts:null, picked:null});
 }
 function nightfall(){ go({phase:'dusk', day:G.day + 1}); }
 function vote(to){
@@ -199,7 +258,7 @@ function verdict(){
   if (t.kind === 'tie' && G.round === 1) return go({phase:'tie', cands:t.lead, votes:[]});
   const out = t.kind === 'out' ? t.lead[0] : null;
   if (out !== null) G.players[out].alive = false;
-  go({phase:'verdict', out, why:t.kind, win:winner(G.players)});
+  go({phase:'verdict', out, why:t.kind, win:won()});
 }
 const after = next => G.win ? go({phase:'over'}) : next();
 
@@ -222,15 +281,18 @@ const foot = (...b) => h('div', {className:'foot stack'}, ...b);
 function plural(n, one, two, few, many){ return n === 1 ? one : n === 2 ? two : `${n} ${n <= 10 ? few : many}`; }
 const nPlayers = n => plural(n, 'لاعب واحد', 'لاعبان', 'لاعبين', 'لاعبًا');
 const nVotes = n => n === 0 ? 'بلا أصوات' : plural(n, 'صوت واحد', 'صوتان', 'أصوات', 'صوتًا');
+const nameKey = s => s.replace(/[أإآ]/g, 'ا').replace(/[\u064b-\u0652]/g, '').toLowerCase();
 const list = a => a.join('، ');
 const ICON = {
-  mafia:'<path d="M4 33c7 5 33 5 40 0-3-3-6-3-9-3H13c-3 0-6 0-9 3z"/><path d="M13 27l3-13c1-4 5-3 8-1 3-2 7-3 8 1l3 13z"/>',
-  doctor:'<path d="M18 6h12v12h12v12H30v12H18V30H6V18h12z"/>',
-  detective:'<path d="M20 5a15 15 0 1 0 8.500 27.300L39 43l4-4-10.700-10.500A15 15 0 0 0 20 5zm0 6a9 9 0 1 1 0 18 9 9 0 0 1 0-18z"/>',
-  citizen:'<path d="M24 5L4 21h5v21h11V30h8v12h11V21h5z"/>'
+  kill:'<path d="M4 33c7 5 33 5 40 0-3-3-6-3-9-3H13c-3 0-6 0-9 3z"/><path d="M13 27l3-13c1-4 5-3 8-1 3-2 7-3 8 1l3 13z"/>',
+  protect:'<path d="M18 6h12v12h12v12H30v12H18V30H6V18h12z"/>',
+  investigate:'<path d="M20 5a15 15 0 1 0 8.500 27.300L39 43l4-4-10.700-10.500A15 15 0 0 0 20 5zm0 6a9 9 0 1 1 0 18 9 9 0 0 1 0-18z"/>',
+  shoot:'<path d="M21 3h6v6.300A15 15 0 0 1 38.700 21H45v6h-6.300A15 15 0 0 1 27 38.700V45h-6v-6.300A15 15 0 0 1 9.300 27H3v-6h6.300A15 15 0 0 1 21 9.300zm3 12a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 5.500a3.500 3.500 0 1 1 0 7 3.500 3.500 0 0 1 0-7z"/>',
+  none:'<path d="M24 5L4 21h5v21h11V30h8v12h11V21h5z"/>'
 };
+ICON.hidden = ICON.kill;
 const icon = r => `<svg viewBox="0 0 48 48" fill="currentColor" aria-hidden="true">${ICON[r]}</svg>`;
-const roleCard = r => h('div', {className:'role'}, h('div', {html:icon(r)}), h('div', {className:'n'}, ROLE[r].n));
+const roleCard = r => h('div', {className:'role'}, h('div', {html:icon(r.power)}), h('div', {className:'n'}, r.n));
 
 /* المدينة: لكل لاعب بيت، ونافذته مضاءة ما دام حيًّا */
 function skyline(){
@@ -250,28 +312,28 @@ function skyline(){
 }
 
 /* ========== النوافذ ========== */
-function openDlg(...kids){ const d = $('dlg'); d.replaceChildren(...kids); d.showModal(); d.scrollTop = 0; }
+function openDlg(...kids){ const d = $('dlg'); d.replaceChildren(...kids.filter(Boolean)); d.showModal(); d.scrollTop = 0; }
 const closeDlg = () => $('dlg').close();
 function rules(){
   const ul = (...a) => h('ul', {}, a.map(t => h('li', {}, t))), t = x => h('h3', {}, x);
+  const pl = plan(S.roles, S.names.length).c;
+  const rs = G ? G.roles : S.roles.filter(r => S.names.length < MIN ? r.count !== 0 : pl[r.id] > 0);
+  const has = w => rs.some(r => r.power === w);
   openDlg(h('h2', {}, 'القواعد'),
     p('هاتف واحد يكفي الجميع. يدور الهاتف بين اللاعبين سرًّا، ويتولى هو دور الراوي.'),
-    t('الأدوار'), ul(
-      'مافيا: يعرف أفرادها بعضهم بعضًا، ويقتلون شخصًا واحدًا كل ليلة من خارج المافيا.',
-      'طبيب: يحمي شخصًا واحدًا كل ليلة، ويمكنه حماية نفسه.',
-      'محقق: يتحقق كل ليلة من شخص واحد، ويعرف وحده هل هو من المافيا.',
-      'مواطن: لا قدرة ليلية له، وسلاحه النقاش والتصويت.'),
+    t('الأدوار'), ul(...rs.map(r => [`${r.n}: ${POWER[r.power].rule}`, r.note].filter(Boolean).join(' '))),
     t('الليل'), ul(
-      'يستلم كل لاعب حيّ الهاتف بالدور ويختار اسمًا، حتى المواطن، كي لا ينكشف أحد. اختيار المواطن لا يؤثر في اللعبة.',
+      'يستلم كل لاعب حيّ الهاتف بالدور ويختار اسمًا، حتى من لا قدرة له، كي لا ينكشف أحد. واختيار من لا قدرة له لا يؤثر في اللعبة.',
       'إن كان في المافيا أكثر من فرد، يرى كل فرد اقتراحات من سبقه، والقرار النهائي لآخرهم.',
-      'إن حمى الطبيب هدف المافيا، فلن يموت أحد. وتسري الحماية والتحقيق حتى لو قُتل صاحبهما في الليلة نفسها.'),
+      ...(has('protect') ? ['من تشمله الحماية لا يُقتل في تلك الليلة.'] : []),
+      'تقع أفعال الليل كلها في اللحظة نفسها، فيسري فعل اللاعب حتى لو قُتل في الليلة نفسها.'),
     t('النهار'), ul(
       'يُعلَن ما جرى في الليل، ثم يتناقش الأحياء ويصوّتون علنًا. لكل لاعب صوت واحد، ولا يصوّت أحد ضد نفسه، ويجوز الامتناع.',
       'يُستبعد صاحب أعلى الأصوات. وإن لم تزد أصواته على عدد الممتنعين، فلا يُستبعد أحد.',
       'عند التعادل يدافع المتعادلون عن أنفسهم، ثم يُعاد التصويت بينهم مرة واحدة. وإن تكرر التعادل فلا يُستبعد أحد.',
       'من يخرج من اللعبة لا يتكلم ولا يصوّت ولا يكشف ما يعرفه.'),
     t('الفوز'), ul(
-      'يفوز المواطنون، ومعهم الطبيب والمحقق، عند خروج آخر فرد من المافيا.',
+      'يفوز المواطنون، ومعهم كل من ليس من المافيا، عند خروج آخر فرد من المافيا.',
       'تفوز المافيا عندما يصبح عدد أفرادها الأحياء مساويًا لعدد الباقين أو أكثر.'),
     h('div', {className:'stack'}, btn('إغلاق', closeDlg)));
   shownAt = 0;
@@ -281,6 +343,67 @@ function askQuit(){
     h('div', {className:'stack'},
       btn('إنهاء اللعبة', () => { closeDlg(); store(KG, null); G = null; view = 'home'; render(); }),
       btn('متابعة اللعب', closeDlg, 'alt')));
+}
+
+function editRole(id){
+  const old = S.roles.find(r => r.id === id), fixed = id === 'mafia' || id === 'citizen';
+  const cur = old || {n:'', note:'', power:'none'};
+  const inp = (v, ph, max, label) => h('input', {type:'text', value:v, placeholder:ph, maxLength:max, autocomplete:'off', 'aria-label':label});
+  const name = inp(cur.n, 'اسم الدور', 20, 'اسم الدور'), note = inp(cur.note, 'اختياري', 120, 'وصف إضافي');
+  const opt = (v, t, on) => h('option', {value:v, selected:on}, t);
+  const side = h('select', {disabled:fixed}, Object.keys(SIDE).map(k => opt(k, SIDE[k], k === POWER[cur.power].side)));
+  const power = h('select', {disabled:id === 'citizen'}), about = p('', 'soft'), err = h('p', {className:'err', role:'alert'});
+  const tell = () => { about.textContent = POWER[power.value].you; };
+  const fill = v => { power.replaceChildren(...Object.keys(POWER).filter(k => POWER[k].side === side.value).map(k => opt(k, POWER[k].n, k === v))); tell(); };
+  side.onchange = () => fill(); power.onchange = tell; fill(cur.power);
+  const save = () => {
+    const x = name.value.replace(/\s+/g, ' ').trim();
+    if (!x) { err.textContent = 'اكتب اسم الدور.'; return name.focus(); }
+    if (S.roles.some(r => r.id !== id && nameKey(r.n) === nameKey(x))) { err.textContent = `الدور «${x}» موجود من قبل.`; return name.focus(); }
+    const v = {n:x, note:note.value.replace(/\s+/g, ' ').trim(), power:power.value};
+    let msg = '';
+    if (old) Object.assign(old, v);
+    else {
+      const q = {id:'r' + Date.now().toString(36) + rnd(1e6), ...v, count:1};
+      S.roles.splice(-1, 0, q); // قبل «مواطن»
+      const e = plan(S.roles, S.names.length).err;
+      if (e) { q.count = 0; msg = `أُضيف «${x}» بعدد صفر. ${e}`; }
+    }
+    closeDlg(); store(KS, S); render(); if (msg) $('rolemsg').textContent = msg;
+  };
+  const field = (t, e) => h('label', {className:'field'}, h('span', {}, t), e);
+  openDlg(h('h2', {}, old ? 'تعديل الدور' : 'دور جديد'),
+    h('div', {className:'opts'}, field('الاسم', name), field('الفريق', side), field('القدرة', power), about, field('وصف إضافي يظهر في بطاقة الدور', note), err),
+    fixed && p(id === 'mafia' ? 'دور أساسي: لا يُحذف ولا يتغير فريقه.' : 'دور أساسي: يملأ العدد الباقي من اللاعبين، فلا يُحذف ولا تتغير قدرته.', 'soft'),
+    h('div', {className:'stack'}, btn(old ? 'حفظ' : 'إضافة الدور', save),
+      old && !fixed && btn('حذف الدور', () => { S.roles = S.roles.filter(r => r.id !== id); closeDlg(); store(KS, S); render(); }, 'alt'),
+      btn('إلغاء', closeDlg, 'alt')));
+}
+function askReset(){
+  openDlg(h('h2', {}, 'استعادة الأدوار الأصلية؟'), p('ستُحذف الأدوار التي أضفتها وتعود الأدوار الأربعة إلى حالتها الأولى.'),
+    h('div', {className:'stack'}, btn('استعادة', () => { S.roles = BASE(); closeDlg(); store(KS, S); render(); }), btn('إلغاء', closeDlg, 'alt')));
+}
+// نسخة من الأدوار بعد زيادة عدد أحدها أو إنقاصه، أو null إن كان ذلك غير جائز
+function stepped(id, d){
+  const now = plan(S.roles, S.names.length), want = now.c[id] + d;
+  if (want < 0) return null;
+  const roles = S.roles.map(r => r.id === id ? {...r, count:want} : r), t = plan(roles, S.names.length);
+  return t.c[id] === want && (!t.err || d < 0 && now.err) ? roles : null;
+}
+function rolesEditor(pl){
+  return [h('h2', {}, 'الأدوار'),
+    h('ul', {className:'panel roles'}, S.roles.map(r => {
+      const st = d => { const a = stepped(r.id, d); return h('button', {type:'button', 'aria-label':`${d > 0 ? 'زيادة' : 'إنقاص'} ${r.n}`, disabled:!a, onclick:() => { S.roles = a; store(KS, S); render(); }}, d > 0 ? '+' : '−'); };
+      return h('li', {className:pl.c[r.id] > 0 ? '' : 'none'}, h('div', {className:'ic', html:icon(r.power)}),
+        h('button', {type:'button', className:'edit', 'aria-label':'تعديل ' + r.n, onclick:() => editRole(r.id)}, h('strong', {}, r.n),
+          h('span', {className:'soft'}, isMafia(r) && r.id !== 'mafia' ? 'من المافيا، ' + POWER[r.power].n : r.id === 'mafia' && r.power === 'kill' ? 'قتل شخص كل ليلة' : POWER[r.power].n)),
+        r.id === 'citizen' ? h('div', {className:'step rest'}, h('span', {className:'soft'}, 'الباقي'), h('b', {}, String(Math.max(0, pl.c.citizen))))
+          : h('div', {className:'step'}, st(-1), h('b', {}, String(pl.c[r.id])), st(1)));
+    })),
+    p('اضغط على اسم الدور لتعديله أو حذفه.', 'soft'),
+    h('p', {className:'err', id:'rolemsg', role:'alert'}, pl.err),
+    h('div', {className:'grid'}, btn('إضافة دور', () => editRole(null), 'alt'),
+      btn('الأدوار الأصلية', askReset, 'alt', {disabled:JSON.stringify(S.roles) === JSON.stringify(BASE())}))];
 }
 
 /* ========== الشاشات ========== */
@@ -296,7 +419,7 @@ const V = {
         btn('القواعد', rules, 'alt'))]};
   },
   setup(){
-    const n = S.names.length, ok = n >= MIN, m = mafiaCount();
+    const n = S.names.length, ok = n >= MIN, pl = plan(S.roles, n);
     const inp = h('input', {type:'text', id:'name', placeholder:'اسم اللاعب', maxLength:60, autocomplete:'off', enterKeyHint:'done', 'aria-label':'اسم اللاعب'});
     const err = h('p', {className:'err', role:'alert'});
     const add = () => {
@@ -304,19 +427,16 @@ const V = {
       for (const raw of inp.value.split(/[،,\n]/)){
         const x = raw.replace(/\s+/g, ' ').trim().slice(0, 24).trim();
         if (!x) continue;
-        const key = s => s.replace(/[أإآ]/g, 'ا').replace(/[\u064b-\u0652]/g, '').toLowerCase();
         if (S.names.length >= MAX) msg = 'الحد الأقصى 20 لاعبًا.';
-        else if (S.names.some(y => key(y) === key(x))) msg = `الاسم «${x}» مضاف من قبل. أضف ما يميّزه.`;
+        else if (S.names.some(y => nameKey(y) === nameKey(x))) msg = `الاسم «${x}» مضاف من قبل. أضف ما يميّزه.`;
         else S.names.push(x);
       }
       store(KS, S); render(); $('name').focus();
       document.querySelector('.err').textContent = msg;
     };
     inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing){ e.preventDefault(); add(); } });
-    const upd = (k, v) => { S[k] = v; store(KS, S); render(); };
     const chk = (k, t) => h('label', {className:'opt'}, h('span', {}, t),
       h('input', {type:'checkbox', checked:S[k], onchange:e => { S[k] = e.target.checked; store(KS, S); }}));
-    const cnt = {mafia:m, doctor:1, detective:1, citizen:n - m - 2};
     return {theme:'night', kids:[
       h1('اللاعبون'),
       p('أدخل الأسماء بترتيب الجلوس، ليدور الهاتف بينكم بسهولة.', 'soft'),
@@ -324,23 +444,17 @@ const V = {
         h('div', {className:'row'}, inp, h('button', {type:'button', className:'btn', style:'width:auto;min-height:52px', onclick:add}, 'إضافة')), err),
       n > 0 && h('ul', {className:'names'}, S.names.map((x, i) => h('li', {}, h('span', {}, x),
         h('button', {type:'button', 'aria-label':'حذف ' + x, onclick:() => { S.names.splice(i, 1); store(KS, S); render(); }}, '×')))),
-      ok && h('h2', {}, 'الأدوار'),
-      ok && h('div', {className:'panel count'}, Object.keys(cnt).map(r => h('div', {}, h('div', {html:icon(r)}), h('b', {}, String(cnt[r])), h('span', {}, ROLE[r].n)))),
+      ...(ok ? rolesEditor(pl) : []),
       ok && h('div', {className:'opts'},
-        h('div', {className:'row'}, h('span', {className:'grow'}, 'عدد أفراد المافيا'),
-          h('div', {className:'step'},
-            h('button', {type:'button', 'aria-label':'إنقاص', disabled:m <= 1, onclick:() => upd('mafia', m - 1)}, '−'),
-            h('b', {}, String(m)),
-            h('button', {type:'button', 'aria-label':'زيادة', disabled:m >= maxMafia(n), onclick:() => upd('mafia', m + 1)}, '+'))),
         h('label', {className:'opt'}, h('span', {}, 'مدة النقاش'),
           h('select', {onchange:e => { S.mins = +e.target.value; store(KS, S); }},
             [[0, 'بلا مؤقت'], [2, 'دقيقتان'], [3, '3 دقائق'], [5, '5 دقائق'], [8, '8 دقائق']].map(([v, t]) => h('option', {value:v, selected:S.mins === v}, t)))),
         chk('reveal', 'كشف دور اللاعب عند خروجه'),
-        chk('noRepeat', 'منع الطبيب من حماية الشخص نفسه ليلتين متتاليتين')),
+        S.roles.some(q => q.power === 'protect' && pl.c[q.id] > 0) && chk('noRepeat', 'منع حماية الشخص نفسه ليلتين متتاليتين')),
       foot(btn(ok ? 'توزيع الأدوار' : `الحد الأدنى 5 لاعبين (${n} من 5)`, () => {
         if ($('name').value.trim()) { add(); return; } // اسم مكتوب لم يُضف بعد
         startGame();
-      }, '', {disabled:!ok}))]};
+      }, '', {disabled:!ok || !!pl.err}))]};
   },
   cover(){
     const x = nm(me());
@@ -351,11 +465,11 @@ const V = {
       foot(btn(`أنا ${x}، اكشف الشاشة`, () => go({open:true})))]};
   },
   deal(){
-    const i = me(), r = G.players[i].role, mates = alive().filter(j => j !== i && G.players[j].role === 'mafia');
+    const i = me(), r = roleOf(i), mates = alive().filter(j => j !== i && bad(j));
     return {theme:'night', mid:true, kids:[
       h1(`${nm(i)}، هذا دورك`),
-      h('div', {className:'panel stack'}, roleCard(r), p(ROLE[r].d),
-        r === 'mafia' && h('p', {}, h('strong', {}, mates.length ? partners(mates) : 'أنت فرد المافيا الوحيد.'))),
+      h('div', {className:'panel stack'}, roleCard(r), p(POWER[r.power].you), r.note && p(r.note),
+        bad(i) && h('p', {}, h('strong', {}, mates.length ? partners(mates) : 'أنت فرد المافيا الوحيد.'))),
       p('احفظ دورك ولا تخبر به أحدًا.', 'soft'),
       foot(btn('إخفاء الدور', nextTurn))]};
   },
@@ -363,42 +477,45 @@ const V = {
     return {theme:'night', sky:true, mid:true, kids:[
       h1(`الليلة ${G.day}`),
       p('حلّ الليل ونامت المدينة. التزموا الصمت.'),
-      p('يستلم كل لاعب حيّ الهاتف بالدور ويختار اسمًا، حتى المواطنون، كي لا ينكشف أحد.', 'soft'),
-      foot(btn('بدء الليل', () => go({phase:'night', turn:0, open:false, acted:false, picked:null, acts:{mafia:[], doctor:null, detective:null}})))]};
+      p('يستلم كل لاعب حيّ الهاتف بالدور ويختار اسمًا، حتى من لا قدرة له، كي لا ينكشف أحد.', 'soft'),
+      foot(btn('بدء الليل', () => go({phase:'night', turn:0, open:false, acted:false, picked:null, acts:{mafia:[], protect:{}, shot:null}})))]};
   },
   night(){
-    const i = me(), r = G.players[i].role;
+    const i = me(), r = nightPower(i);
     if (G.acted){
-      const bad = G.players[G.picked].role === 'mafia';
+      const w = G.did, seen = G.picked !== null && roleOf(G.picked).power === 'kill'; // المتخفي يظهر من خارج المافيا
       return {theme:'night', mid:true, kids:[
-        h1(r === 'detective' ? 'نتيجة التحقيق' : 'سُجّل اختيارك'),
-        h('div', {className:'panel stack'}, h('h2', {}, nm(G.picked)),
-          p(r === 'detective' ? (bad ? 'من المافيا.' : 'ليس من المافيا.') :
-            r === 'doctor' ? 'تحت حمايتك هذه الليلة.' :
-            r === 'mafia' ? (lastMafia(i) ? 'هدف المافيا هذه الليلة.' : 'سيظهر اقتراحك لمن يليك من المافيا.') : 'موضع شكّك هذه الليلة.')),
+        h1(w === 'investigate' ? 'نتيجة التحقيق' : 'سُجّل اختيارك'),
+        h('div', {className:'panel stack'}, h('h2', {}, G.picked === null ? 'الرصاصة معك' : nm(G.picked)),
+          p(w === 'investigate' ? (seen ? 'من المافيا.' : 'ليس من المافيا.') :
+            w === 'protect' ? 'تحت حمايتك هذه الليلة.' :
+            w === 'shoot' ? (G.picked === null ? 'يمكنك إطلاقها في ليلة أخرى.' : 'هدف رصاصتك هذه الليلة.') :
+            w === 'kill' ? (lastMafia(i) ? 'هدف المافيا هذه الليلة.' : 'سيظهر اقتراحك لمن يليك من المافيا.') : 'موضع شكّك هذه الليلة.')),
         foot(btn('إخفاء الشاشة', nextTurn))]};
     }
     let c = alive().filter(j => j !== i), q, note;
-    if (r === 'mafia'){
-      c = c.filter(j => G.players[j].role !== 'mafia');
-      const mates = alive().filter(j => j !== i && G.players[j].role === 'mafia');
+    if (r === 'kill'){
+      c = c.filter(j => !bad(j));
+      const mates = alive().filter(j => j !== i && bad(j));
       q = 'من ضحية الليلة؟';
       note = [mates.length ? partners(mates) + '.' : 'القرار لك وحدك.',
         ...G.acts.mafia.map(a => `اقترح ${nm(a.by)}: ${nm(a.to)}.`),
         mates.length ? (lastMafia(i) ? 'اختيارك هو القرار النهائي.' : 'القرار النهائي لآخر من يستلم الهاتف من المافيا.') : ''].filter(Boolean).join(' ');
-    } else if (r === 'doctor'){
-      c = alive().filter(j => !(G.noRepeat && j === G.lastSave));
+    } else if (r === 'protect'){
+      const was = G.noRepeat ? G.saves[i] ?? null : null;
+      c = alive().filter(j => j !== was);
       q = 'من تحمي الليلة؟';
-      note = G.noRepeat && G.lastSave !== null && G.players[G.lastSave].alive ? `حميت ${nm(G.lastSave)} في الليلة الماضية، فاختر غيره.` : 'يمكنك حماية نفسك.';
-    } else if (r === 'detective'){ q = 'عمّن تتحقق الليلة؟'; note = 'ستظهر لك النتيجة فور التأكيد.'; }
-    else { q = 'فيمن تشكّ؟'; note = 'اختيارك لا يؤثر في اللعبة، وغايته ألا ينكشف دورك.'; }
+      note = was !== null && G.players[was].alive ? `حميت ${nm(was)} في الليلة الماضية، فاختر غيره.` : 'يمكنك حماية نفسك.';
+    } else if (r === 'shoot'){ c.push(null); q = 'على من تطلق رصاصتك؟'; note = 'هي رصاصتك الوحيدة في اللعبة. يمكنك الاحتفاظ بها لليلة أخرى.'; }
+    else if (r === 'investigate'){ q = 'عمّن تتحقق الليلة؟'; note = 'ستظهر لك النتيجة فور التأكيد.'; }
+    else { q = 'فيمن تشكّ؟'; note = (roleOf(i).power === 'shoot' ? 'أطلقت رصاصتك من قبل. ' : '') + 'اختيارك لا يؤثر في اللعبة، وغايته ألا ينكشف دورك.'; }
     const ok = btn('تأكيد الاختيار', () => act(sel), '', {disabled:true});
     return {theme:'night', kids:[
-      h('div', {}, p(`دورك: ${ROLE[r].n}`, 'soft'), h1(q)),
+      h('div', {}, p(`دورك: ${roleOf(i).n}`, 'soft'), h1(q)),
       p(note),
       h('div', {className:'grid'}, c.map(j => h('button', {type:'button', className:'pick', 'aria-pressed':'false', on:e => {
         sel = j; document.querySelectorAll('.pick').forEach(b => b.setAttribute('aria-pressed', b === e.currentTarget)); ok.disabled = false;
-      }}, h('span', {}, j === i ? `${nm(j)} (أنت)` : nm(j))))),
+      }}, h('span', {}, j === null ? 'الاحتفاظ بالرصاصة' : j === i ? `${nm(j)} (أنت)` : nm(j))))),
       foot(ok)]};
   },
   nightEnd(){
@@ -407,11 +524,11 @@ const V = {
       foot(btn('إعلان الصباح', dawn))]};
   },
   dawn(){
-    const v = G.victim;
+    const v = G.victims, saver = G.roles.filter(q => q.power === 'protect');
     return {theme:'day', sky:true, mid:true, kids:[
       p(`صباح اليوم ${G.day}`, 'soft'),
-      ...(v === null ? [h1('لم يمت أحد الليلة'), p('وصل الطبيب في الوقت المناسب وأنقذ هدف المافيا.')]
-        : [h('div', {}, p('ضحية الليلة'), h('h1', {className:'big', tabIndex:-1}, nm(v))), fate(v)]),
+      ...(!v.length ? [h1('لم يمت أحد الليلة'), p(saver.length === 1 && saver[0].n === 'طبيب' ? 'وصل الطبيب في الوقت المناسب وأنقذ هدف المافيا.' : 'أنقذت الحماية هدف المافيا في الوقت المناسب.')]
+        : v.flatMap((i, k) => [h('div', {}, p(v.length === 1 ? 'ضحية الليلة' : k ? 'الضحية الثانية' : 'الضحية الأولى'), h('h1', {className:'big', tabIndex:-1}, nm(i))), (G.reveal || k === v.length - 1) && fate(i, v.length)])),
       foot(btn(G.win ? 'إعلان النتيجة' : 'بدء النقاش', () => after(() => go({phase:'talk', endAt:G.mins ? Date.now() + G.mins * 6e4 : null}))))]};
   },
   talk(){
@@ -466,26 +583,28 @@ const V = {
       foot(btn(G.win ? 'إعلان النتيجة' : 'حلول الليل', () => after(nightfall)))]};
   },
   over(){
-    const m = G.win === 'mafia', R = ['mafia', 'doctor', 'detective', 'citizen'];
+    const m = G.win === 'mafia', R = G.roles.map(q => q.id), role = q => G.roles.find(x => x.id === q.role);
+    const L = alive(), over = L.filter(bad).length * 2 > L.length;
     const ps = [...G.players].sort((a, b) => R.indexOf(a.role) - R.indexOf(b.role));
     return {theme:m ? 'mafia' : 'day', sky:true, kids:[
       h('h1', {className:'big', tabIndex:-1}, m ? 'فازت المافيا' : 'فاز المواطنون'),
-      p(m ? 'صار عدد أفراد المافيا مساويًا لعدد الباقين، فسقطت المدينة.' : 'خرج آخر أفراد المافيا، وعاد الأمان إلى المدينة.'),
+      p(m ? `صار عدد أفراد المافيا ${over ? 'أكبر من' : 'مساويًا ل'}${over ? ' ' : ''}عدد الباقين، فسقطت المدينة.` : 'خرج آخر أفراد المافيا، وعاد الأمان إلى المدينة.'),
       h('ul', {className:'panel tally'}, ps.map(q => h('li', {className:'row' + (q.alive ? '' : ' dead')}, h('span', {}, q.name),
-        h('span', {className:'mini', html:icon(q.role) + ROLE[q.role].n})))),
+        h('span', {className:'mini', }, h('span', {html:icon(role(q).power)}), role(q).n)))),
       p('الأسماء المشطوبة خرجت قبل النهاية.', 'soft'),
       foot(btn('جولة جديدة بالأسماء نفسها', startGame),
         btn('تعديل اللاعبين', () => { G = null; view = 'setup'; render(); }, 'alt'))]};
   }
 };
 const partners = a => `${a.length === 1 ? 'شريكك' : a.length === 2 ? 'شريكاك' : 'شركاؤك'}: ${list(a.map(nm))}`;
-const lastMafia = i => alive().filter(j => G.players[j].role === 'mafia').pop() === i;
+const lastMafia = i => alive().filter(j => bad(j)).pop() === i;
 const undo = () => G.votes.length > 0 && btn('تراجع عن آخر صوت', () => go({phase:'vote', votes:G.votes.slice(0, -1)}), 'alt');
-const fate = i => G.reveal ? h('div', {className:'panel stack'}, p('كان الدور', 'soft'), roleCard(G.players[i].role)) : p('يبقى الدور سرًّا حتى نهاية اللعبة.');
+const fate = (i, n = 1) => G.reveal ? h('div', {className:'panel stack'}, p('كان الدور', 'soft'), roleCard(roleOf(i))) : p(n > 1 ? 'يبقى الدوران سرًّا حتى نهاية اللعبة.' : 'يبقى الدور سرًّا حتى نهاية اللعبة.');
 
+const validPlayers = g => Array.isArray(g.players) && Array.isArray(g.roles) && g.players.every(q => g.roles.some(r => r.id === q?.role && Object.hasOwn(POWER, r.power)));
 function validSave(){
   const g = load(KG);
-  return g && g.v === 1 && Array.isArray(g.players) && g.players.length >= MIN && typeof V[g.phase] === 'function' ? g : null;
+  return g && g.v === 2 && validPlayers(g) && Array.isArray(g.players) && g.players.length >= MIN && typeof V[g.phase] === 'function' ? g : null;
 }
 function render(){
   clearInterval(tick); tick = null;
